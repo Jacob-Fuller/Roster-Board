@@ -1,6 +1,6 @@
 // Checks the native roster fill against the web app's own applyRosterPattern.
 import { readFileSync } from "node:fs";
-import { applyRosterPattern, restampPattern } from "./roster.ts";
+import { applyRosterPattern, clearRoster, restampPattern } from "./roster.ts";
 
 const html = readFileSync(new URL("../../test/web-reference.html", import.meta.url), "utf8");
 const src = html.slice(html.indexOf("  function applyRosterPattern("), html.indexOf("  /* ---------------- reports ----"));
@@ -57,4 +57,18 @@ console.log("roster fill matches the web app on 300 random cases");
     console.error("roster restamp wrong", mon); process.exit(1);
   }
   console.log("pattern changes update the filled calendar");
+}
+
+// Clear Roster: regular shifts from the date go; earlier days, leave days and personal entries stay.
+{
+  const d: any = { types: [], shifts: {}, notes: {}, leave: {}, swaps: {}, payTags: {}, birthdays: [], tombstones: {}, settings: { hourlyRate: 0 },
+    roster: { weeks: 1, pattern: [[["a"], ["a"], ["a"], ["a"], ["a"], ["a"], ["a"]]], updatedAt: 0 } };
+  applyRosterPattern(d, typesById, "2026-12-14", 1, () => {});
+  d.shifts["2026-12-20"].push({ id: "pp", typeId: "p" });
+  d.leave["2026-12-21"] = [{ id: "l2", kind: "annual" }];
+  clearRoster(d, typesById, "2026-12-16", () => {});
+  const ok = d.shifts["2026-12-15"] && !d.shifts["2026-12-16"] && d.shifts["2026-12-20"].length === 1 && d.shifts["2026-12-20"][0].typeId === "p" &&
+    d.shifts["2026-12-21"] && !d.roster.stamp;
+  if (!ok) { console.error("clear roster wrong"); process.exit(1); }
+  console.log("clear roster keeps earlier days, leave and personal entries");
 }

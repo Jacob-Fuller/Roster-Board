@@ -70,3 +70,29 @@ export function restampPattern(d: Snapshot, typesById: { [id: string]: ShiftType
   if (!st || !st.start || !st.months) return 0;
   return stampPattern(d, typesById, st.start, +st.months, tomb, cells);
 }
+
+// Takes the roster off the calendar from a date onwards: regular work shifts go;
+// days changed by hand (overtime/excess, notes, swaps, leave) and personal
+// entries stay. Pattern changes stop updating the calendar until the next fill.
+export function clearRoster(d: Snapshot, typesById: { [id: string]: ShiftType }, fromVal: string, tomb: (id: string) => void) {
+  let cleared = 0;
+  Object.keys(d.shifts).forEach((key) => {
+    if (key < fromVal) return;
+    const existing = d.shifts[key] || [];
+    const handEdited = (d.swaps[key] && d.swaps[key].length) || (d.leave[key] && d.leave[key].length) ||
+      existing.some((e) => isCombo(e.typeId) || e.tag);
+    if (handEdited) return;
+    const keep = existing.filter((e) => {
+      const et = typesById[e.typeId];
+      if (!et || et.kind === "personal" || et.isBuiltin) return true;
+      tomb(e.id);
+      return false;
+    });
+    if (keep.length === existing.length) return;
+    cleared++;
+    if (keep.length) d.shifts[key] = keep; else delete d.shifts[key];
+  });
+  delete d.roster.stamp;
+  d.roster.updatedAt = Date.now();
+  return cleared;
+}

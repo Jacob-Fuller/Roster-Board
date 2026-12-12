@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DateField } from "../components/DateField";
 import { Button, Card, Chip, Dim, Masthead, SectionHead, Segmented, Sheet, useTheme, useUi } from "../components/ui";
 import { TYPE_ICONS, WEEKDAYS_SHORT, ymd, sortedTypes } from "../lib/model";
-import { applyRosterPattern, ensurePatternShape, patternHasContent, restampPattern } from "../lib/roster";
+import { applyRosterPattern, clearRoster, ensurePatternShape, patternHasContent, restampPattern } from "../lib/roster";
 import { useStore } from "../lib/store";
 import { useTypesById } from "./CalendarScreen";
 import { FREE_FILL_MONTHS, usePremium } from "../lib/premium";
@@ -98,6 +98,19 @@ export function RosterScreen() {
     });
   }
 
+  function clear() {
+    dialog({
+      title: "Clear the roster?",
+      message: "This removes the shifts on your calendar from " + start + " onwards. Days you've changed by hand (overtime or excess, shift notes, swaps or leave) and personal entries are kept.",
+      confirm: "Clear Roster", danger: true,
+      onConfirm: () => {
+        let n = 0;
+        update((d, tomb) => { n = clearRoster(d, typesById, start, tomb); }, { forceBackup: true });
+        toast(n ? "Cleared " + n + (n === 1 ? " day" : " days") : "No roster shifts from that date");
+      },
+    });
+  }
+
   const current = cell ? pattern[cell.w][cell.d] : [];
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -151,6 +164,7 @@ export function RosterScreen() {
           <Segmented<Months> value={months} onChange={setMonths}
             options={[{ value: "3", label: "3 mo" }, { value: "6", label: "6 mo" }, { value: "12", label: "1 yr" }, { value: "24", label: "2 yrs" }]} />
           <Button style={{ marginTop: 14 }} title="Fill Calendar from Pattern" onPress={fill} />
+          <Button small kind="outlineDanger" style={{ marginTop: 10 }} title="Clear Roster" onPress={clear} />
         </Card>
         </View>
       </ScrollView>
