@@ -214,6 +214,12 @@ export function entryColor(e: Rec, typesById: { [id: string]: ShiftType }) {
 
 /* ---------- employment type ---------- */
 // Full-time workers don't log excess hours, so excess options are hidden for them.
-// Stored with the synced settings; unset means part time (everything shown).
+// Stored with the synced settings. Unset means full time, unless part-time
+// hours were already set up (from before full time became the default).
 export type Employment = "full" | "part";
-export const employmentOf = (settings: any): Employment => (settings && settings.employment === "full" ? "full" : "part");
+export const employmentOf = (settings: any): Employment => {
+  const e = settings && settings.employment;
+  if (e === "full" || e === "part") return e;
+  const pt = (settings && settings.partTime) || {};
+  return +pt.rostered > 0 || +pt.excessCap > 0 ? "part" : "full";
+};

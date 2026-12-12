@@ -13,10 +13,13 @@ export function ensurePatternShape(d: Snapshot) {
 
 export const patternHasContent = (d: Snapshot) => d.roster.pattern.some((w) => w.some((day) => day && day.length));
 
-// One-time stamp of the repeating pattern onto the calendar. Days changed by
-// hand (overtime/excess, shift notes, swaps, leave) are left alone, and
-// personal entries are kept. Returns how many days were filled.
-export function applyRosterPattern(d: Snapshot, typesById: { [id: string]: ShiftType }, startVal: string, months: number, tomb: (id: string) => void) {
+type Cell = { w: number; d: number };
+
+// Stamps the repeating pattern onto the calendar. Days changed by hand
+// (overtime/excess, shift notes, swaps, leave) are left alone, and personal
+// entries are kept. With cells, only days on those pattern cells are touched.
+// Returns how many days were filled.
+function stampPattern(d: Snapshot, typesById: { [id: string]: ShiftType }, startVal: string, months: number, tomb: (id: string) => void, cells?: Cell[]) {
   ensurePatternShape(d);
   const start = parseYmd(startVal);
   const lastDayOfEndMonth = new Date(start.getFullYear(), start.getMonth() + months + 1, 0).getDate();
@@ -29,6 +32,7 @@ export function applyRosterPattern(d: Snapshot, typesById: { [id: string]: Shift
     const diffDays = Math.round((cur.getTime() - patternStart.getTime()) / 86400000);
     const total = ((diffDays % (weeks * 7)) + weeks * 7) % (weeks * 7);
     const wi = Math.floor(total / 7), di = mondayIndex(cur.getDay());
+    if (cells && !cells.some((c) => c.w === wi && c.d === di)) { cur = addDays(cur, 1); continue; }
     const typeIds = ((d.roster.pattern[wi] && d.roster.pattern[wi][di]) || []).filter((tid) => typesById[tid]);
     const key = ymd(cur);
     const existing = d.shifts[key] || [];
@@ -48,4 +52,21 @@ export function applyRosterPattern(d: Snapshot, typesById: { [id: string]: Shift
     cur = addDays(cur, 1);
   }
   return filled;
+}
+
+// Fills the calendar from the pattern and remembers the dates, so later pattern
+// changes can update the days it filled.
+export function applyRosterPattern(d: Snapshot, typesById: { [id: string]: ShiftType }, startVal: string, months: number, tomb: (id: string) => void) {
+  const filled = stampPattern(d, typesById, startVal, months, tomb);
+  d.roster.stamp = { start: startVal, months };
+  d.roster.updatedAt = Date.now();
+  return filled;
+}
+
+// After the pattern changes: redo the filled days for the changed cells (all
+// cells when the rotation length changed). Nothing happens before a first fill.
+export function restampPattern(d: Snapshot, typesById: { [id: string]: ShiftType }, tomb: (id: string) => void, cells?: Cell[]) {
+  const st = d.roster.stamp;
+  if (!st || !st.start || !st.months) return 0;
+  return stampPattern(d, typesById, st.start, +st.months, tomb, cells);
 }

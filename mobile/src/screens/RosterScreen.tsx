@@ -1,10 +1,10 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { DateField } from "../components/DateField";
 import { Button, Card, Chip, Dim, Masthead, SectionHead, Segmented, Sheet, useTheme, useUi } from "../components/ui";
 import { TYPE_ICONS, WEEKDAYS_SHORT, ymd, sortedTypes } from "../lib/model";
-import { applyRosterPattern, ensurePatternShape, patternHasContent } from "../lib/roster";
+import { applyRosterPattern, ensurePatternShape, patternHasContent, restampPattern } from "../lib/roster";
 import { useStore } from "../lib/store";
 import { useTypesById } from "./CalendarScreen";
 import { FREE_FILL_MONTHS, usePremium } from "../lib/premium";
@@ -22,6 +22,12 @@ export function RosterScreen() {
   const [cell, setCell] = useState<{ w: number; d: number } | null>(null);
   const [start, setStart] = useState(ymd(new Date()));
   const [months, setMonths] = useState<Months>("12");
+  const [wand, setWand] = useState(false);
+  const [wandType, setWandType] = useState<string | null>(null);
+  const stamped = !!(data.roster.stamp && data.roster.stamp.start);
+  const changed = useRef(false);
+  // once you're done editing, say the filled calendar followed the pattern changes
+  const doneEditing = () => { if (changed.current && stamped) toast("Calendar updated"); changed.current = false; };
 
   const pattern = useMemo(() => {
     const copy = JSON.parse(JSON.stringify(data));
@@ -33,7 +39,10 @@ export function RosterScreen() {
   function setWeeks(n: number) {
     n = Math.max(1, Math.min(52, n));
     if (n === weeks) return;
-    const apply = () => update((d) => { d.roster.weeks = n; ensurePatternShape(d); d.roster.updatedAt = Date.now(); });
+    const apply = () => {
+      update((d, tomb) => { d.roster.weeks = n; ensurePatternShape(d); d.roster.updatedAt = Date.now(); restampPattern(d, typesById, tomb); });
+      if (stamped) toast("Calendar updated");
+    };
     const losing = pattern.slice(n).some((w) => w.some((day) => day && day.length));
     if (!losing) { apply(); return; }
     dialog({
@@ -43,15 +52,35 @@ export function RosterScreen() {
     });
   }
 
+  // Sets a pattern day and, once the calendar has been filled, updates those dates too.
+  function setDay(w: number, di: number, change: (day: string[]) => void) {
+    update((d, tomb) => {
+      ensurePatternShape(d);
+      change(d.roster.pattern[w][di]);
+      d.roster.updatedAt = Date.now();
+      restampPattern(d, typesById, tomb, [{ w, d: di }]);
+    });
+    changed.current = true;
+  }
+
   function toggle(typeId: string) {
     if (!cell) return;
-    update((d) => {
-      ensurePatternShape(d);
-      const day = d.roster.pattern[cell.w][cell.d];
+    setDay(cell.w, cell.d, (day) => {
       const i = day.indexOf(typeId);
       if (i === -1) day.push(typeId); else day.splice(i, 1);
-      d.roster.updatedAt = Date.now();
     });
+  }
+
+  // Wand: tapping a day sets it to the chosen type; tapping it again clears it.
+  function wandTap(w: number, di: number) {
+    if (!wandType) { toast("Pick a shift type first"); return; }
+    const day = pattern[w][di];
+    const same = day.length === 1 && day[0] === wandType;
+    setDay(w, di, (cur) => { cur.splice(0, cur.length); if (!same) cur.push(wandType); });
+  }
+
+  function endWand() {
+    setWand(false); setWandType(null); doneEditing();
   }
 
   function fill() {
@@ -72,7 +101,7 @@ export function RosterScreen() {
   const current = cell ? pattern[cell.w][cell.d] : [];
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 90 }}>
         <Masthead title="Roster Pattern" sub={weeks + (weeks === 1 ? " week rotation" : " week rotation")} />
         <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
         <Card>
@@ -92,7 +121,7 @@ export function RosterScreen() {
             <View key={wi} style={{ flexDirection: "row", alignItems: "stretch", marginBottom: 3 }}>
               <Text style={{ width: 30, fontSize: 11, fontWeight: "700", color: t.textDim, alignSelf: "center" }}>W{wi + 1}</Text>
               {week.map((ids, di) => (
-                <Pressable key={di} accessibilityRole="button" accessibilityLabel={"Week " + (wi + 1) + " " + DAY_NAMES[di]} onPress={() => setCell({ w: wi, d: di })}
+                <Pressable key={di} accessibilityRole="button" accessibilityLabel={"Week " + (wi + 1) + " " + DAY_NAMES[di]} onPress={() => (wand ? wandTap(wi, di) : setCell({ w: wi, d: di }))}
                   style={({ pressed }) => ({ flex: 1, minHeight: 40, margin: 1.5, borderRadius: 7, padding: 2, gap: 2, backgroundColor: t.surface2, opacity: pressed ? 0.6 : 1, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border })}>
                   {ids.slice(0, 2).map((id) => {
                     const ty = typesById[id];
@@ -126,7 +155,32 @@ export function RosterScreen() {
         </View>
       </ScrollView>
 
-      <Sheet visible={!!cell} onClose={() => setCell(null)} title={cell ? "Week " + (cell.w + 1) + " · " + DAY_NAMES[cell.d] : ""}>
+      {wand ? (
+        <View style={{ backgroundColor: t.surface, borderTopWidth: 0.5, borderTopColor: t.border, paddingTop: 10, paddingBottom: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, marginBottom: 8 }}>
+            <Text style={{ flex: 1, color: t.textDim, fontSize: 13 }}>
+              {wandType ? "Tap days to set or clear this shift" : "Choose a shift type, then tap days"}
+            </Text>
+            <Pressable accessibilityRole="button" onPress={endWand} hitSlop={8}><Text style={{ color: t.accent, fontWeight: "800" }}>Done</Text></Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+            {sortedTypes(data.types).map((ty) => (
+              <Chip key={ty.id} label={ty.name} color={wandType === ty.id ? ty.color : t.surface2} ink={wandType === ty.id ? ty.ink : t.text} onPress={() => setWandType(ty.id)} />
+            ))}
+          </ScrollView>
+        </View>
+      ) : (
+        <Pressable accessibilityRole="button" accessibilityLabel="Fill pattern days quickly" onPress={() => {
+          if (!data.types.length) { toast("Add a shift type on the Types tab first"); return; }
+          setWand(true); setWandType(null);
+        }}
+          style={({ pressed }) => ({ position: "absolute", right: 16, bottom: 16, width: 52, height: 52, borderRadius: 26, backgroundColor: t.accent,
+            alignItems: "center", justifyContent: "center", opacity: pressed ? 0.85 : 1, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 5 })}>
+          <Ionicons name="color-wand-outline" size={24} color={t.accentInk} />
+        </Pressable>
+      )}
+
+      <Sheet visible={!!cell} onClose={() => { setCell(null); doneEditing(); }} title={cell ? "Week " + (cell.w + 1) + " · " + DAY_NAMES[cell.d] : ""}>
         {data.types.length ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {sortedTypes(data.types).map((ty) => {

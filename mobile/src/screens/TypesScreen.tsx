@@ -13,12 +13,12 @@ import { BANNER_BORDERS, PALETTE, TYPE_ICONS, addDays, employmentOf, calcDuratio
 
 type Draft = {
   name: string; color: string; ink: string; icon: string | null; border: string; kind: "work" | "personal";
-  start: string; end: string; overtimeEligible: boolean; excessEligible: boolean; alarm: number;
+  start: string; end: string; noHours: boolean; overtimeEligible: boolean; excessEligible: boolean; alarm: number;
   allDay: boolean; timed: boolean; time: string;
   notes: string; useRange: boolean; rangeStart: string; rangeEnd: string;
 };
 const blank = (): Draft => ({
-  name: "", color: PALETTE[0].hex, ink: PALETTE[0].ink, icon: null, border: "none", kind: "work", start: "07:00", end: "19:00",
+  name: "", color: PALETTE[0].hex, ink: PALETTE[0].ink, icon: null, border: "none", kind: "work", start: "07:00", end: "19:00", noHours: false,
   overtimeEligible: true, excessEligible: true, alarm: 0, allDay: true, timed: false, time: "09:00",
   notes: "", useRange: false, rangeStart: ymd(new Date()), rangeEnd: ymd(new Date()),
 });
@@ -61,6 +61,7 @@ export function TypesScreen() {
     setDraft({
       name: ty.name, color: ty.color, ink: ty.ink, icon: ty.icon || null, border: ty.border || "none", kind: ty.kind === "personal" ? "personal" : "work",
       start: ty.startTime || "07:00", end: ty.endTime || "19:00",
+      noHours: ty.kind !== "personal" && !ty.startTime && !ty.hours,
       overtimeEligible: ty.overtimeEligible !== false, excessEligible: ty.excessEligible !== false, alarm: ty.alarm || 0,
       allDay: !!ty.allDay, timed: !ty.allDay && !!ty.time, time: ty.time || "09:00",
       notes: ty.notes || "", useRange: false, rangeStart: ymd(new Date()), rangeEnd: ymd(new Date()),
@@ -74,12 +75,12 @@ export function TypesScreen() {
     const personal = draft.kind === "personal";
     const fields = {
       name, color: draft.color, ink: draft.ink, icon: draft.icon, border: draft.border === "none" ? null : draft.border, kind: draft.kind,
-      startTime: personal ? (draft.timed ? draft.time : null) : draft.start,
-      endTime: personal ? null : draft.end,
-      hours: personal ? 0 : calcDuration(draft.start, draft.end),
+      startTime: personal ? (draft.timed ? draft.time : null) : draft.noHours ? null : draft.start,
+      endTime: personal || draft.noHours ? null : draft.end,
+      hours: personal || draft.noHours ? 0 : calcDuration(draft.start, draft.end),
       overtimeEligible: personal ? false : draft.overtimeEligible,
       excessEligible: personal ? false : draft.excessEligible,
-      alarm: !draft.alarm || (personal && !draft.timed) ? null : draft.alarm,
+      alarm: !draft.alarm || (personal && !draft.timed) || (!personal && draft.noHours) ? null : draft.alarm,
       time: personal && draft.timed ? draft.time : null,
       allDay: personal ? !draft.timed : false,
       notes: personal ? draft.notes.trim() || null : null,
@@ -239,12 +240,17 @@ export function TypesScreen() {
         </View>
         {draft.kind === "work" ? (
           <>
-            <TimeField label="Starts" value={draft.start} onChange={(v) => set({ start: v })} />
-            <TimeField label="Ends" value={draft.end} onChange={(v) => set({ end: v })} />
-            <Dim style={{ marginBottom: 8 }}>{fmtHours(hours)} hours</Dim>
+            <ToggleRow label="0 hours" value={draft.noHours} onChange={(v) => set({ noHours: v })} />
+            {!draft.noHours ? (
+              <>
+                <TimeField label="Starts" value={draft.start} onChange={(v) => set({ start: v })} />
+                <TimeField label="Ends" value={draft.end} onChange={(v) => set({ end: v })} />
+                <Dim style={{ marginBottom: 8 }}>{fmtHours(hours)} hours</Dim>
+              </>
+            ) : null}
             <ToggleRow label="Overtime" value={draft.overtimeEligible} onChange={(v) => set({ overtimeEligible: v })} />
             {!fullTime ? <ToggleRow label="Excess" value={draft.excessEligible} onChange={(v) => set({ excessEligible: v })} /> : null}
-            {alarmsOk ? <OptionPicker label="Alarm" value={draft.alarm} options={SHIFT_ALARM_OPTIONS} onChange={chooseAlarm} /> : null}
+            {alarmsOk && !draft.noHours ? <OptionPicker label="Alarm" value={draft.alarm} options={SHIFT_ALARM_OPTIONS} onChange={chooseAlarm} /> : null}
           </>
         ) : (
           <>

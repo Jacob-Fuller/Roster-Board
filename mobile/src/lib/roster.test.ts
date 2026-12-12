@@ -1,6 +1,6 @@
 // Checks the native roster fill against the web app's own applyRosterPattern.
 import { readFileSync } from "node:fs";
-import { applyRosterPattern } from "./roster.ts";
+import { applyRosterPattern, restampPattern } from "./roster.ts";
 
 const html = readFileSync(new URL("../../test/web-reference.html", import.meta.url), "utf8");
 const src = html.slice(html.indexOf("  function applyRosterPattern("), html.indexOf("  /* ---------------- reports ----"));
@@ -41,3 +41,20 @@ for (let i = 0; i < 300; i++) {
   if (strip(a.shifts) !== strip(b.shifts) || ta.join() !== tb.join()) { console.error("roster MISMATCH", i); process.exit(1); }
 }
 console.log("roster fill matches the web app on 300 random cases");
+
+// Changing a pattern day after a fill updates only the filled days on that cell.
+{
+  const d: any = { types: [], shifts: {}, notes: {}, leave: {}, swaps: {}, payTags: {}, birthdays: [], tombstones: {}, settings: { hourlyRate: 0 },
+    roster: { weeks: 2, pattern: [[["a"], ["a"], [], [], [], [], []], [[], [], ["b"], [], [], [], []]], updatedAt: 0 } };
+  applyRosterPattern(d, typesById, "2026-12-14", 3, () => {}); // a Monday
+  if (!d.roster.stamp || d.roster.stamp.start !== "2026-12-14") { console.error("roster stamp not remembered"); process.exit(1); }
+  d.leave["2026-12-28"] = [{ id: "l1", kind: "annual" }]; // week 1 Monday, hand-edited
+  const before = JSON.stringify(d.shifts["2026-12-15"]);
+  d.roster.pattern[0][0] = ["b"];
+  restampPattern(d, typesById, () => {}, [{ w: 0, d: 0 }]);
+  const mon = ["2026-12-14", "2027-01-11", "2027-02-08"].map((k) => d.shifts[k] && d.shifts[k][0].typeId).join();
+  if (mon !== "b,b,b" || !d.shifts["2026-12-28"] || d.shifts["2026-12-28"][0].typeId !== "a" || JSON.stringify(d.shifts["2026-12-15"]) !== before) {
+    console.error("roster restamp wrong", mon); process.exit(1);
+  }
+  console.log("pattern changes update the filled calendar");
+}
