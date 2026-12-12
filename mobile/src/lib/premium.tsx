@@ -41,17 +41,31 @@ export const usePremium = () => {
 
 const supported = Platform.OS === "ios";
 
+// Apple's dates should be milliseconds; a seconds value is converted.
+const ms = (v: any) => { const n = v ? +v : 0; return n && n < 1e12 ? n * 1000 : n; };
+
 function statusFrom(purchases: any[]): Status {
   const now = Date.now();
   let next: Status = { active: false, kind: "", until: 0 };
   (purchases || []).forEach((p) => {
+    if (!p || p.purchaseState === "pending" || p.revocationDateIOS) return;
     if (p.productId === PREMIUM_LIFETIME) next = { active: true, kind: "lifetime", until: 0 };
     else if (p.productId === PREMIUM_MONTHLY && next.kind !== "lifetime") {
-      const exp = p.expirationDateIOS ? +p.expirationDateIOS : 0;
-      if (!exp || exp > now) next = { active: true, kind: "monthly", until: exp || now + 86400000 };
+      const exp = ms(p.expirationDateIOS);
+      if (!exp || exp > now) next = { active: true, kind: "monthly", until: Math.max(next.until, exp || now + 86400000) };
     }
   });
   return next;
+}
+
+// Every purchase StoreKit has on record for this Apple ID. The active-only list
+// can leave out a purchase the app has just finished, which kept Premium locked
+// straight after buying.
+async function storePurchases(): Promise<any[]> {
+  const all = ((await IAP.getAvailablePurchases({ onlyIncludeActiveItemsIOS: false })) as any[]) || [];
+  let active: any[] = [];
+  try { active = ((await IAP.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true })) as any[]) || []; } catch {}
+  return all.concat(active);
 }
 
 export function PremiumProvider({ children }: { children: React.ReactNode }) {
@@ -67,8 +81,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     if (!supported || !connected.current) return;
     try {
-      const list = await IAP.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true });
-      save(statusFrom((list as any[]) || []));
+      save(statusFrom(await storePurchases()));
     } catch {}
   }, [save]);
 
@@ -83,15 +96,18 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         await IAP.initConnection();
         connected.current = true;
         subs.push(IAP.purchaseUpdatedListener(async (p: any) => {
+          // unlock from the purchase itself, so a slow or incomplete store list can't relock it
+          const bought = statusFrom([p]);
+          if (bought.active) save(bought);
           try { await IAP.finishTransaction({ purchase: p, isConsumable: false }); } catch {}
-          await refresh();
+          if (!bought.active) await refresh();
         }));
         subs.push(IAP.purchaseErrorListener(() => {}));
         await refresh();
       } catch {}
     })();
     return () => { subs.forEach((s) => s.remove()); subs = []; IAP.endConnection().catch(() => {}); };
-  }, [refresh]);
+  }, [refresh, save]);
 
   const loadPrices = useCallback(async () => {
     if (!supported || !connected.current) return;
@@ -126,8 +142,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
     if (!supported) return false;
     try { await IAP.restorePurchases(); } catch {}
     try {
-      const list = await IAP.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true });
-      const s = statusFrom((list as any[]) || []);
+      const s = statusFrom(await storePurchases());
       save(s);
       return s.active;
     } catch { return false; }
